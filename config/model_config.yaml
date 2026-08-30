@@ -103,6 +103,7 @@ tools:
     - ddg-search
     - calculator      # custom @tool -- numexpr-based, no external API
     - curr_datetime    # custom @tool -- pytz-based, no external API
+    - dms_tasks        # custom @tool -- boto3, read-only AWS DMS lookups
 
   ddg_search:
     max_results: 5
@@ -113,6 +114,13 @@ tools:
 
   curr_datetime:
     default_region: Asia/Kolkata
+
+  # AWS DMS -- read-only. Credentials come from the standard boto3 chain
+  # (env vars / ~/.aws / instance role), never from this file.
+  # Requires only: dms:DescribeReplicationTasks
+  dms:
+    default_region: ap-south-1   # blank falls back to AWS_DEFAULT_REGION
+    max_results: 25              # cap on tasks returned in one answer
 
 # ---------------------------------------------------------------------
 # Agent behavior.

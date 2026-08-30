@@ -7,3 +7,6 @@ langchain-text-splitters
 ollama
 langchain-ollama
 python-dotenv
+pytz
+numexpr
+boto3
