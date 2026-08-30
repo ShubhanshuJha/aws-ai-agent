@@ -1,0 +1,175 @@
+# =====================================================================
+# config.yaml -- central configuration for the RAG + tool-use agent project
+# =====================================================================
+
+
+# ---------------------------------------------------------------------
+# LLM profiles -- pick per use case rather than hardcoding one model
+# everywhere. Each profile is meant to stay resident simultaneously
+# (see ollama_server section below for what that actually requires).
+# ---------------------------------------------------------------------
+llm:
+  default_profile: agent
+
+  profiles:
+    # For anything going through create_agent / tool-calling.
+    agent:
+      backend: ollama
+      model: qwen3:8b
+      # Low, but deliberately not near-greedy: Qwen3 degenerates into
+      # repetition when sampling is squeezed too hard. 0.2 keeps tool
+      # names/arguments stable while leaving the model an escape hatch.
+      temperature: 0.2
+      max_tokens: 1024
+      num_ctx: 8192
+      reasoning: false        # skip Qwen3's thinking step for faster, predictable tool calls
+      keep_alive: -1           # never unload -- stays resident indefinitely
+
+    # Plain conversational Q&A, no tools.
+    general_chat:
+      backend: ollama
+      model: qwen3:30b
+      temperature: 0.6       # Qwen3's recommended value for thinking mode
+      max_tokens: 1024
+      num_ctx: 8192
+      reasoning: true
+      keep_alive: -1
+
+    # Code generation / review -- bigger context for multi-file work.
+    coding:
+      backend: ollama
+      model: qwen3-coder:30b
+      # Qwen3-Coder's published recommendation is 0.7; it is known to loop
+      # on repeated lines at very low temperatures. 0.3 is the compromise:
+      # reproducible enough for review work, high enough to avoid that.
+      # Raise toward 0.7 if you see it repeating itself mid-file.
+      temperature: 0.3
+      max_tokens: 2048
+      num_ctx: 16384
+      reasoning: false
+      keep_alive: -1
+
+    # Cheap/fast fallback -- short answers, classification-style tasks.
+    # Classification wants the same label for the same input every time,
+    # so this stays low -- 0.5 would have made the labels non-reproducible.
+    fast_lightweight:
+      backend: ollama
+      model: mistral:7b
+      temperature: 0.1
+      max_tokens: 512
+      num_ctx: 4096
+      reasoning: false
+      keep_alive: -1
+
+    # Used by rectify_response() -- the response-verification pass.
+    # Lowest of all the profiles, since this is a judgment/correction task,
+    # not open-ended generation -- you want consistency, not creativity.
+    # Not 0.0 though: pure greedy decoding is discouraged for Qwen3 and
+    # can send the correction pass into a repetition loop.
+    rectifier:
+      backend: ollama
+      model: qwen3:8b
+      temperature: 0.1
+      max_tokens: 512
+      num_ctx: 8192
+      reasoning: false
+      keep_alive: -1
+
+# ---------------------------------------------------------------------
+# Ollama SERVICE-level settings -- these are NOT read by the Python app.
+# They must be set as OS environment variables on the machine running
+# the Ollama service, then the service restarted. Documented here only
+# so the config and reality don't quietly drift apart.
+#
+#   Windows: Settings > System > About > Advanced system settings >
+#            Environment Variables > New (System variable), then
+#            restart the Ollama service.
+# ---------------------------------------------------------------------
+ollama_server:
+  max_loaded_models: 4       # OLLAMA_MAX_LOADED_MODELS -- must be >= number of profiles kept alive at once
+  default_keep_alive: -1      # OLLAMA_KEEP_ALIVE -- server-wide default if a request doesn't specify one
+  note: >
+    Before relying on multiple profiles staying resident simultaneously,
+    confirm actual VRAM/RAM budget: sum each model's quantized size plus
+    ~15-20% overhead for KV cache. Check what's really loaded at any time
+    with `ollama ps`.
+
+# ---------------------------------------------------------------------
+# Tools available to the agent.
+# ---------------------------------------------------------------------
+tools:
+  enabled:
+    - wikipedia
+    - ddg-search
+    - calculator      # custom @tool -- numexpr-based, no external API
+    - curr_datetime    # custom @tool -- pytz-based, no external API
+    - dms_tasks        # custom @tool -- boto3, read-only AWS DMS lookups
+
+  ddg_search:
+    max_results: 5
+
+  wikipedia:
+    top_k_results: 2
+    doc_content_chars_max: 2000
+
+  curr_datetime:
+    default_region: Asia/Kolkata
+
+  # AWS DMS -- read-only. Credentials come from the standard boto3 chain
+  # (env vars / ~/.aws / instance role), never from this file.
+  # Requires only: dms:DescribeReplicationTasks
+  dms:
+    default_region: ap-south-1   # blank falls back to AWS_DEFAULT_REGION
+    max_results: 25              # cap on tasks returned in one answer
+
+# ---------------------------------------------------------------------
+# Agent behavior.
+# ---------------------------------------------------------------------
+agent:
+  system_prompt:
+    # The tool listing itself is generated dynamically at startup from
+    # whatever's in `tools.enabled` via build_system_prompt(tools) -- these
+    # are just the static guideline lines appended after that listing.
+    guidelines:
+      - "Choose whichever tool best fits the question, based on its description above -- do not limit yourself to a fixed mapping of tool-to-task-type."
+      - "Use a tool whenever it would make your answer more accurate or current, especially for facts that could be outdated, time-sensitive, numeric, or easy to get wrong from memory alone."
+      - "Before giving your final answer, use the tools available to verify or cross-check any facts, dates, or calculations you are unsure of -- do not rely solely on your own knowledge if a tool can confirm it."
+      - "If none of the tools are relevant to the question, answer directly without forcing tool use."
+      - "Answer concisely once you are confident in the accuracy of your response."
+
+  memory:
+    enabled: true
+    checkpointer: in_memory     # in_memory | sqlite | postgres
+    persistence_path: "./data/agent_memory.sqlite"  # only used if checkpointer is sqlite/postgres
+
+  rectify:
+    enabled: true
+    use_agent_on_failure: false  # true = re-invoke full agent w/ tools on failed check; false = bare LLM correction only
+
+# ---------------------------------------------------------------------
+# RAG pipeline settings (EmbeddingManager / VectorStore / RAGRetriever).
+# ---------------------------------------------------------------------
+rag:
+  data_dir: "../data"
+  collection_name: omnivore_docs
+
+  embedding:
+    model_name: all-minilm
+    use_ollama: true
+    batch_size: 256
+    max_retries: 3
+    retry_delay: 2.0
+    batch_delay: 0.3
+
+  chunking:
+    chunk_size: 2000
+    chunk_overlap: 200
+
+  retrieval:
+    top_k: 5
+    min_score: 0.2
+
+# ---------------------------------------------------------------------
+logging:
+  level: INFO
+  log_file: "./logs/app.log"
