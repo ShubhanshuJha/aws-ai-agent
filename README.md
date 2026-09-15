@@ -133,7 +133,7 @@ This project is currently being built and additional AWS tools and agent capabil
 Clone the repository:
 
 ```bash
-git clone https://github.com/<your-username>/aws-ai-agent.git
+git clone https://github.com/ShubhanshuJha/aws-ai-agent.git
 cd aws-ai-agent
 ```
 
